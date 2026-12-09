@@ -1,0 +1,44 @@
+name: Update weather image
+
+on:
+  schedule:
+    - cron: "*/20 * * * *"   # every 20 minutes (GitHub may run it a few minutes late)
+  workflow_dispatch:          # adds a "Run workflow" button on the Actions tab
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}weather.png
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pillow
+      - name: Draw the dashboard
+        env:
+          LAT: "35.2271"
+          LON: "-80.8431"
+          PLACE: "Charlotte, NC"
+          TZ_NAME: "America/New_York"
+        run: python render.py
+      - name: Add a simple preview page
+        run: echo '<html><body style="margin:0"><img src="weather.png" style="max-width:100%"></body></html>' > site/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
