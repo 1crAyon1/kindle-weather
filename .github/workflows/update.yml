@@ -2,7 +2,9 @@ name: Update weather image
 
 on:
   schedule:
-    - cron: "*/20 * * * *"   # every 20 minutes (GitHub may run it a few minutes late)
+    # Every 10 min from ~3:00-4:00 am to ~9-10 pm Eastern (cron is in UTC; covers EST and EDT),
+    # so a fresh image is ready before each Kindle wake-up. GitHub may run a few minutes late.
+    - cron: "*/10 8-23,0-2 * * *"
   workflow_dispatch:          # adds a "Run workflow" button on the Actions tab
   push:
     branches: [main]

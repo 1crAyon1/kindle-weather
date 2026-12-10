@@ -6,11 +6,12 @@ LOG=/mnt/us/extensions/weather/weather.log
 PIDFILE=/var/tmp/weather.pid
 INTERVAL=1200   # always-on mode: seconds between updates (20 min)
 
-# Battery mode schedule
-DAY_START=6        # 6 am
-DAY_END=22         # 10 pm
-DAY_INTERVAL=1800  # every 30 min during the day
-NIGHT_INTERVAL=3600  # hourly overnight
+# Battery mode schedule (Kindle local time), as minutes after midnight:
+#   4:50 am -> 7:50 am every 20 min, 8:00 am -> 9:00 pm every 30 min, nothing overnight.
+schedule() {
+  m=290; while [ $m -le 470 ];  do echo $m; m=$((m+20)); done
+  m=480; while [ $m -le 1260 ]; do echo $m; m=$((m+30)); done
+}
 
 log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG"; }
 
@@ -51,8 +52,13 @@ battery() {
 
 # Seconds until the next scheduled update.
 next_wait() {
-  h=$(date +%H); h=${h#0}
-  if [ "$h" -ge $DAY_START ] && [ "$h" -lt $DAY_END ]; then echo $DAY_INTERVAL; else echo $NIGHT_INTERVAL; fi
+  h=$(date +%H); h=${h#0}; mi=$(date +%M); mi=${mi#0}; se=$(date +%S); se=${se#0}
+  now=$(( h*3600 + mi*60 + se ))
+  for m in $(schedule); do
+    t=$(( m*60 ))
+    if [ $t -gt $((now + 30)) ]; then echo $((t - now)); return; fi
+  done
+  echo $(( 86400 - now + 290*60 ))   # first slot tomorrow (4:50 am)
 }
 
 # Arm the hardware clock to wake the Kindle in $1 seconds. Prints the method used.
