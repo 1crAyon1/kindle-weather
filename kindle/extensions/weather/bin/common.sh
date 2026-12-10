@@ -13,7 +13,9 @@ log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG"; }
 fetch() {
   rm -f "$IMG.tmp"
   if command -v curl >/dev/null 2>&1; then
-    curl -k -s -L -f --max-time 60 -o "$IMG.tmp" "$URL?t=$(date +%s)" && [ -s "$IMG.tmp" ] && mv "$IMG.tmp" "$IMG" && return 0
+    for opt in "" "--tlsv1"; do
+      curl -k -s -L -f $opt --max-time 60 -o "$IMG.tmp" "$URL?t=$(date +%s)" && [ -s "$IMG.tmp" ] && mv "$IMG.tmp" "$IMG" && return 0
+    done
   fi
   wget -q -T 60 -O "$IMG.tmp" "$URL" && [ -s "$IMG.tmp" ] && mv "$IMG.tmp" "$IMG" && return 0
   return 1
