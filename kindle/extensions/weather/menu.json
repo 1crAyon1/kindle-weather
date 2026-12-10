@@ -56,6 +56,12 @@
           "action": "/bin/sh",
           "params": "/mnt/us/extensions/weather/bin/unblock_updates.sh",
           "exitmenu": false
+        },
+        {
+          "name": "Restore e-reader (undo everything + restart)",
+          "priority": 10,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/weather/bin/restore.sh"
         }
       ]
     }
