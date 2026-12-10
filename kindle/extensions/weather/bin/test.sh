@@ -7,7 +7,6 @@ if fetch; then
   say "OK: $(wc -c < "$IMG") bytes. Ready!"
   log "test: ok"
 else
-  T=none; command -v curl >/dev/null 2>&1 && T=curl
-  say "FAIL: download (tool: $T)"
-  log "test: download failed, tool=$T"
+  say "FAIL: see weather.log"
+  log "test: download failed"
 fi

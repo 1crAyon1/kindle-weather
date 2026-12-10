@@ -12,12 +12,16 @@ log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG"; }
 # checks because this 2012 Kindle's certificate list is out of date.
 fetch() {
   rm -f "$IMG.tmp"
-  if command -v curl >/dev/null 2>&1; then
-    for opt in "" "--tlsv1"; do
-      curl -k -s -L -f $opt --max-time 60 -o "$IMG.tmp" "$URL?t=$(date +%s)" && [ -s "$IMG.tmp" ] && mv "$IMG.tmp" "$IMG" && return 0
-    done
-  fi
-  wget -q -T 60 -O "$IMG.tmp" "$URL" && [ -s "$IMG.tmp" ] && mv "$IMG.tmp" "$IMG" && return 0
+  for opt in "" "--tlsv1"; do
+    err=$(/usr/bin/curl -k -sS -L -f $opt --max-time 60 -o "$IMG.tmp" "$URL?t=$(date +%s)" 2>&1)
+    rc=$?
+    if [ $rc -eq 0 ] && [ -s "$IMG.tmp" ]; then
+      mv -f "$IMG.tmp" "$IMG" && return 0
+      log "fetch: download ok but could not save file"
+    else
+      log "fetch: curl exit $rc $opt: $err"
+    fi
+  done
   return 1
 }
 
