@@ -19,23 +19,36 @@
           "exitmenu": false
         },
         {
-          "name": "2b. Run diagnostics",
-          "priority": 2,
+          "name": "3. Test deep sleep (2 min)",
+          "priority": 3,
           "action": "/bin/sh",
-          "params": "/mnt/us/extensions/weather/bin/diag.sh",
+          "params": "/mnt/us/extensions/weather/bin/test_sleep.sh",
           "exitmenu": false
         },
         {
-          "name": "3. Start weather display",
-          "priority": 3,
+          "name": "4. START weather station (battery saver)",
+          "priority": 4,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/weather/bin/start_battery.sh"
+        },
+        {
+          "name": "Start always-on mode (plugged in)",
+          "priority": 5,
           "action": "/bin/sh",
           "params": "/mnt/us/extensions/weather/bin/start.sh"
         },
         {
-          "name": "Stop weather display",
-          "priority": 4,
+          "name": "Stop always-on mode",
+          "priority": 6,
           "action": "/bin/sh",
           "params": "/mnt/us/extensions/weather/bin/stop.sh"
+        },
+        {
+          "name": "Run diagnostics",
+          "priority": 8,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/weather/bin/diag.sh",
+          "exitmenu": false
         },
         {
           "name": "Undo update block",
