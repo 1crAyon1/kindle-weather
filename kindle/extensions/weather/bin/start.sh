@@ -1,6 +1,10 @@
 #!/bin/sh
 . /mnt/us/extensions/weather/bin/common.sh
-# Stop any copy that is already running, then start fresh in the background.
 [ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2>/dev/null
-sleep 2   # let KUAL close before drawing
-nohup /bin/sh "$DIR/bin/loop.sh" >/dev/null 2>&1 &
+log "start pressed"
+# Fully detach from KUAL so the loop keeps running after KUAL closes.
+if which setsid >/dev/null 2>&1; then
+  setsid /bin/sh "$DIR/bin/loop.sh" </dev/null >/dev/null 2>&1 &
+else
+  ( nohup /bin/sh "$DIR/bin/loop.sh" </dev/null >/dev/null 2>&1 & )
+fi
