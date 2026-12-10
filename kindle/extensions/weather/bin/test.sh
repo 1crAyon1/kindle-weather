@@ -1,13 +1,13 @@
 #!/bin/sh
 . /mnt/us/extensions/weather/bin/common.sh
 say "Testing: turning on Wi-Fi..."
-if ! wifi_up; then say "FAIL: Wi-Fi not connected. Turn off Airplane Mode + join Wi-Fi."; log "test: no wifi"; exit 0; fi
+if ! wifi_up; then say "FAIL: no Wi-Fi connection"; log "test: no wifi"; exit 0; fi
 say "Wi-Fi OK. Downloading image..."
 if fetch; then
-  say "OK: downloaded $(wc -c < "$IMG") bytes. Ready to Start."
+  say "OK: $(wc -c < "$IMG") bytes. Ready!"
   log "test: ok"
 else
   T=none; command -v curl >/dev/null 2>&1 && T=curl
-  say "FAIL: download failed (tool: $T). Tell Claude."
+  say "FAIL: download (tool: $T)"
   log "test: download failed, tool=$T"
 fi

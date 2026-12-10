@@ -4,11 +4,46 @@
       "name": "Weather",
       "priority": 0,
       "items": [
-        {"name": "1. Block Amazon updates (do once)", "priority": 1, "action": "/bin/sh", "params": "/mnt/us/extensions/weather/bin/block_updates.sh", "exitmenu": false},
-        {"name": "2. Test download", "priority": 2, "action": "/bin/sh", "params": "/mnt/us/extensions/weather/bin/test.sh", "exitmenu": false},
-        {"name": "3. Start weather display", "priority": 3, "action": "/bin/sh", "params": "/mnt/us/extensions/weather/bin/start.sh"},
-        {"name": "Stop weather display", "priority": 4, "action": "/bin/sh", "params": "/mnt/us/extensions/weather/bin/stop.sh"},
-        {"name": "Undo update block", "priority": 9, "action": "/bin/sh", "params": "/mnt/us/extensions/weather/bin/unblock_updates.sh", "exitmenu": false}
+        {
+          "name": "1. Block Amazon updates (do once)",
+          "priority": 1,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/weather/bin/block_updates.sh",
+          "exitmenu": false
+        },
+        {
+          "name": "2. Test download",
+          "priority": 2,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/weather/bin/test.sh",
+          "exitmenu": false
+        },
+        {
+          "name": "2b. Run diagnostics",
+          "priority": 2,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/weather/bin/diag.sh",
+          "exitmenu": false
+        },
+        {
+          "name": "3. Start weather display",
+          "priority": 3,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/weather/bin/start.sh"
+        },
+        {
+          "name": "Stop weather display",
+          "priority": 4,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/weather/bin/stop.sh"
+        },
+        {
+          "name": "Undo update block",
+          "priority": 9,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/weather/bin/unblock_updates.sh",
+          "exitmenu": false
+        }
       ]
     }
   ]
