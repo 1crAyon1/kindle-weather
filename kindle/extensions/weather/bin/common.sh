@@ -39,7 +39,12 @@ fetch() {
 wifi_state() { lipc-get-prop com.lab126.wifid cmState 2>/dev/null; }
 
 wifi_up() {
-  for attempt in 1 2; do
+  for attempt in 1 2 3; do
+    if [ $attempt -eq 3 ]; then
+      log "restarting Wi-Fi service"
+      restart wifid >/dev/null 2>&1 || { stop wifid >/dev/null 2>&1; sleep 2; start wifid >/dev/null 2>&1; }
+      sleep 5
+    fi
     lipc-set-prop com.lab126.cmd wirelessEnable 1 2>/dev/null
     i=0
     while [ "$(wifi_state)" != "CONNECTED" ] && [ $i -lt 20 ]; do sleep 2; i=$((i+1)); done
