@@ -23,8 +23,8 @@ while true; do
     # full refresh every 4th draw keeps the e-ink clean
     if [ $((n % 4)) -eq 0 ]; then eips -f -g "$IMG" >/dev/null 2>&1; else eips -g "$IMG" >/dev/null 2>&1; fi
     b=$(battery)
-    if [ -n "$b" ] && [ "$b" -le 10 ]; then msg="Battery $b%% - please charge"; else msg="Battery $b%%"; fi
-    eips 33 40 "$msg" >/dev/null 2>&1
+    if [ -n "$b" ] && [ "$b" -le 10 ]; then msg="Battery $b pct - CHARGE ME"; else msg="Battery $b pct"; fi
+    eips 33 41 "$msg" >/dev/null 2>&1
   fi
   n=$((n+1))
   [ "$(wc -l < "$LOG")" -gt 500 ] && tail -n 200 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"

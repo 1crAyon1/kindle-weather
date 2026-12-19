@@ -38,20 +38,53 @@ fetch() {
 
 wifi_state() { lipc-get-prop com.lab126.wifid cmState 2>/dev/null; }
 
+# Remember the network name whenever we're connected, so we can ask to rejoin it.
+SSID_FILE=/mnt/us/extensions/weather/ssid.txt
+save_ssid() {
+  n=$(lipc-get-prop com.lab126.wifid currentEssid 2>/dev/null)
+  [ -z "$n" ] && n=$(wpa_cli -i wlan0 status 2>/dev/null | sed -n 's/^ssid=//p')
+  [ -n "$n" ] && echo "$n" > "$SSID_FILE"
+}
+
+wait_connected() {   # $1 = seconds
+  i=0
+  while [ "$(wifi_state)" != "CONNECTED" ] && [ $i -lt $(( $1 / 2 )) ]; do sleep 2; i=$((i+1)); done
+  [ "$(wifi_state)" = "CONNECTED" ]
+}
+
+wifi_dump() {   # one-line snapshot of the Wi-Fi state for the log
+  w=$(wpa_cli -i wlan0 status 2>/dev/null | grep -e wpa_state -e ssid= | tr '\n' ' ')
+  ip=$(ifconfig wlan0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
+  echo "cm=$(wifi_state) $w ip=$ip"
+}
+
 wifi_up() {
-  for attempt in 1 2 3; do
-    if [ $attempt -eq 3 ]; then
-      log "restarting Wi-Fi service"
-      restart wifid >/dev/null 2>&1 || { stop wifid >/dev/null 2>&1; sleep 2; start wifid >/dev/null 2>&1; }
-      sleep 5
-    fi
-    lipc-set-prop com.lab126.cmd wirelessEnable 1 2>/dev/null
-    i=0
-    while [ "$(wifi_state)" != "CONNECTED" ] && [ $i -lt 20 ]; do sleep 2; i=$((i+1)); done
-    [ "$(wifi_state)" = "CONNECTED" ] && sleep 2 && return 0
-    log "wifi not connected (state: $(wifi_state)), attempt $attempt; toggling radio"
-    lipc-set-prop com.lab126.cmd wirelessEnable 0 2>/dev/null; sleep 3
-  done
+  lipc-set-prop com.lab126.cmd wirelessEnable 1 2>/dev/null
+  if wait_connected 30; then save_ssid; sleep 2; return 0; fi
+  log "wifi step 1 failed: $(wifi_dump)"
+
+  # Step 2: ask the Wi-Fi service to join the saved network by name
+  ssid=$(cat "$SSID_FILE" 2>/dev/null)
+  if [ -n "$ssid" ]; then
+    lipc-set-prop com.lab126.wifid cmConnect "$ssid" 2>/dev/null
+    if wait_connected 30; then log "wifi recovered (rejoin $ssid)"; sleep 2; return 0; fi
+  fi
+  # Step 3: tell the low-level Wi-Fi client to reconnect, then get an IP address
+  wpa_cli -i wlan0 reconnect >/dev/null 2>&1
+  sleep 10
+  udhcpc -i wlan0 -n -q -t 5 >/dev/null 2>&1
+  if wait_connected 20 || ifconfig wlan0 2>/dev/null | grep -q 'inet addr'; then log "wifi recovered (wpa_cli)"; sleep 2; return 0; fi
+  log "wifi step 3 failed: $(wifi_dump)"
+
+  # Step 4: briefly start the Kindle software, which normally manages Wi-Fi
+  log "starting Kindle software to reconnect Wi-Fi"
+  start framework >/dev/null 2>&1 || start lab126_gui >/dev/null 2>&1 || /etc/init.d/framework start >/dev/null 2>&1
+  lipc-set-prop com.lab126.cmd wirelessEnable 1 2>/dev/null
+  ok=1; wait_connected 120 && ok=0
+  stop framework >/dev/null 2>&1; stop lab126_gui >/dev/null 2>&1; /etc/init.d/framework stop >/dev/null 2>&1
+  lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
+  if [ $ok -eq 0 ]; then save_ssid; log "wifi recovered (Kindle software)"; sleep 2; return 0; fi
+  log "wifi all steps failed: $(wifi_dump)"
   return 1
 }
 
