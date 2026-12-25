@@ -26,7 +26,7 @@ Kindle's drive (name on line 1, password on line 2). Never commit that file.
 ## Why Wi-Fi got stuck
 
 After a few failed joins, which happen around deep sleep, the Kindle's Wi-Fi
-service deletes the saved network. Its state then stays `READY` for good, and
-no amount of retrying or toggling helps. The station therefore never toggles the
-radio, adds the network back when it sees `READY`, and restarts the Kindle if
-Wi-Fi still fails twice in a row (at most every 6 hours).
+service deletes the saved network (`profileCount` becomes 0, while its state shows
+`READY` or `PENDING`), and no amount of retrying or toggling helps. The station
+therefore never toggles the radio, adds the network back when the count is 0, and
+restarts the Kindle if Wi-Fi still fails twice in a row (at most every 6 hours).

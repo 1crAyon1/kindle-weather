@@ -59,8 +59,10 @@ light_off() {
 # ---- Wi-Fi ----
 wifi_state() { lipc-get-prop com.lab126.wifid cmState 2>/dev/null; }
 
+saved_networks() { lipc-get-prop com.lab126.wifid profileCount 2>/dev/null; }
+
 wifi_info() {
-  echo "state=$(wifi_state) saved=$(lipc-get-prop com.lab126.wifid profileCount 2>/dev/null) $(wpa_cli -i wlan0 status 2>/dev/null | grep wpa_state)"
+  echo "state=$(wifi_state) saved=$(saved_networks) $(wpa_cli -i wlan0 status 2>/dev/null | grep wpa_state)"
 }
 
 # The Kindle deletes its saved network after a few failed joins. Put it back.
@@ -76,30 +78,35 @@ repair_wifi() {
   log "wifi: adding the network again (method $1)"
   printf '{essid="%s", smethod="wpa2", secured="yes", psk="%s"}\n' "$ssid" "$key" |
     lipc-hash-prop com.lab126.wifid createProfile >/dev/null 2>&1
+  added=$?
   lipc-set-prop com.lab126.wifid cmConnect "$ssid" 2>/dev/null ||
     lipc-set-prop com.lab126.cmd ensureConnection "wifi:$ssid" 2>/dev/null
+  log "wifi: add=$added connect=$? key length ${#key}, $(wifi_info)"
 }
 
 # Get a new image. Returns 0 = done, 1 = network problem, 2 = server problem.
 # -k: this Kindle's certificate list is too old to check any current website.
 refresh() {
-  ready=0; repairs=0; deadline=$(( $(date +%s) + 60 ))
+  lost=0; repairs=0; start=$(date +%s); deadline=$((start + 60))
   while [ "$(date +%s)" -lt $deadline ]; do
-    case "$(wifi_state)" in
-      CONNECTED)
-        err=$(curl -k -sS -f --connect-timeout 15 --max-time 45 -o "$IMG.tmp" "$URL" 2>&1); rc=$?
-        if [ $rc -eq 0 ] && [ -s "$IMG.tmp" ]; then mv -f "$IMG.tmp" "$IMG"; return 0; fi
-        log "download: curl $rc $err"
-        [ $rc -eq 22 ] && return 2
-        ready=0; sleep 3 ;;
-      READY)   # radio on, but no saved network to join
-        ready=$((ready+1))
-        if [ $ready -ge 5 ] && [ $repairs -lt 2 ]; then
-          repairs=$((repairs+1)); ready=0
-          repair_wifi $repairs && deadline=$(( $(date +%s) + 60 ))
-        fi ;;
-      *) ready=0 ;;   # still joining: leave it alone
-    esac
+    state=$(wifi_state)
+    if [ "$state" = CONNECTED ]; then
+      err=$(curl -k -sS -f --connect-timeout 15 --max-time 45 -o "$IMG.tmp" "$URL" 2>&1); rc=$?
+      if [ $rc -eq 0 ] && [ -s "$IMG.tmp" ]; then mv -f "$IMG.tmp" "$IMG"; return 0; fi
+      log "download: curl $rc $err"
+      [ $rc -eq 22 ] && return 2
+      sleep 3
+    elif [ $repairs -eq 0 ]; then
+      # No saved network (count 0), or idle for 10 seconds (READY).
+      if [ "$(saved_networks)" = 0 ]; then lost=$((lost+3))
+      elif [ "$state" = READY ]; then lost=$((lost+1))
+      else lost=0; fi
+      if [ $lost -ge 5 ]; then
+        repairs=1; start=$(date +%s); repair_wifi 1 && deadline=$((start + 90))
+      fi
+    elif [ $repairs -eq 1 ] && [ $(( $(date +%s) - start )) -ge 40 ]; then
+      repairs=2; repair_wifi 2
+    fi
     sleep 2
   done
   log "wifi: no connection ($(wifi_info))"
