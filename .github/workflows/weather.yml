@@ -1,0 +1,58 @@
+name: Weather image
+
+# GitHub starts scheduled runs late, often by an hour, so each run stays alive
+# for about 5h40m and redraws every 10 minutes. A new run starts every 3 hours
+# and replaces the old one. The image goes to the "image" branch:
+# https://raw.githubusercontent.com/1crAyon1/kindle-weather/image/weather.png
+on:
+  schedule:
+    - cron: "7 */3 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: weather-loop
+  cancel-in-progress: true
+
+permissions:
+  contents: write   # publish the image branch
+  actions: write    # keep the schedule enabled
+
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      LAT: "35.2271"
+      LON: "-80.8431"
+      PLACE: "Charlotte, NC"
+      TZ_NAME: "America/New_York"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pillow
+      - name: Keep the schedule enabled
+        # GitHub switches schedules off after 60 days without repo activity.
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/weather.yml/enable" || true
+      - name: Redraw and publish every 10 minutes
+        run: |
+          mkdir -p site && cd site && git init -q -b image
+          git config user.name weather-bot
+          git config user.email actions@users.noreply.github.com
+          cd ..
+          end=$((SECONDS + 20400))
+          while [ $SECONDS -lt $end ]; do
+            if python render.py; then
+              ( cd site && git add weather.png && git commit -q --amend -m "weather $(date -u +%FT%TZ)" 2>/dev/null \
+                  || git commit -qm "weather $(date -u +%FT%TZ)"
+                git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" image
+              ) && echo "published $(date)" || echo "publish failed $(date)"
+            else
+              echo "render failed $(date)"
+            fi
+            sleep 600
+          done

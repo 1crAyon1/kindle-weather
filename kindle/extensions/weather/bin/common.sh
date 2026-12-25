@@ -1,132 +1,129 @@
-# Shared settings for the weather display.
-DIR=/mnt/us/extensions/weather
-# Primary: refreshed every 10 min by the "Weather image loop" workflow. Backup: GitHub Pages.
-URLS="https://raw.githubusercontent.com/1crAyon1/kindle-weather/image/weather.png https://1crayon1.github.io/kindle-weather/weather.png"
-URL="${URLS%% *}"
-IMG=/mnt/us/extensions/weather/weather.png
-LOG=/mnt/us/extensions/weather/weather.log
-PIDFILE=/var/tmp/weather.pid
-INTERVAL=1200   # always-on mode: seconds between updates (20 min)
+# Settings and helpers shared by every script. Target: Kindle Paperwhite 1,
+# firmware 5.4.4, BusyBox 1.17 (no "command -v", no "grep -E").
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
 
-# Battery mode schedule (Kindle local time), as minutes after midnight:
-#   4:50 am -> 7:50 am every 20 min, 8:00 am -> 9:00 pm every 30 min, nothing overnight.
+# ---- settings ----
+STAY_AWAKE=no     # yes = never sleep, Wi-Fi link never drops, but only days per charge
+URL=https://raw.githubusercontent.com/1crAyon1/kindle-weather/image/weather.png
+# Wi-Fi name on line 1, password on line 2. Lives outside this folder so that
+# updating the folder keeps it. It is never uploaded anywhere.
+WIFI_FILE=/mnt/us/weather-wifi.txt
+# Update times, in minutes after midnight:
+# 4:50-7:50 am every 20 min, 8:00 am-9:00 pm every 30 min, nothing overnight.
 schedule() {
   m=290; while [ $m -le 470 ];  do echo $m; m=$((m+20)); done
   m=480; while [ $m -le 1260 ]; do echo $m; m=$((m+30)); done
 }
 
-log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG"; }
+# ---- paths ----
+DIR=/mnt/us/extensions/weather
+IMG=$DIR/weather.png
+LOG=$DIR/weather.log
+RESUME=$DIR/resume            # present = start the station after the next boot
+LAST_REBOOT=$DIR/last_reboot  # time of the last self-restart; cleared by a good update
+PIDFILE=/var/tmp/weather.pid
+BOOT_JOB=/etc/upstart/weather.conf
+RTC=/sys/devices/platform/mxc_rtc.0/wakeup_enable
+LIGHT=/sys/devices/system/fl_tps6116x/fl_tps6116x0/fl_intensity
+POWER=/sys/power/state
 
-# Download the image. Tries curl first, then wget. -k skips certificate
-# checks because this 2012 Kindle's certificate list is out of date.
-fetch() {
-  rm -f "$IMG.tmp"
-  for u in $URLS; do
-    for opt in "" "--tlsv1"; do
-      err=$(/usr/bin/curl -k -sS -L -f $opt --max-time 60 -o "$IMG.tmp" "$u?t=$(date +%s)" 2>&1)
-      rc=$?
-      if [ $rc -eq 0 ] && [ -s "$IMG.tmp" ]; then
-        mv -f "$IMG.tmp" "$IMG" && return 0
-        log "fetch: download ok but could not save file"
-      else
-        log "fetch: curl exit $rc $opt ${u%%/kindle*}: $err"
-      fi
-    done
-  done
-  return 1
+# ---- small helpers ----
+log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG"; }
+say() { eips 0 38 "                                               " >/dev/null 2>&1; eips 1 38 "$*" >/dev/null 2>&1; }
+battery() { gasgauge-info -c 2>/dev/null | tr -dc '0-9'; }
+
+stop_station() {
+  [ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2>/dev/null
+  rm -f "$PIDFILE"
 }
 
+# Run detached, so the station outlives the menu or boot job that started it.
+launch_station() {
+  if which setsid >/dev/null 2>&1; then
+    setsid /bin/sh "$DIR/bin/station.sh" </dev/null >/dev/null 2>&1 &
+  else
+    ( nohup /bin/sh "$DIR/bin/station.sh" </dev/null >/dev/null 2>&1 & )
+  fi
+}
+
+restart_kindle() { sync; reboot; sleep 60; reboot -f; }
+
+# ---- light ----
+# On this model level 0 in the Kindle's own setting is still a dim glow, so the
+# LED driver is also switched off directly.
+light_off() {
+  lipc-set-prop com.lab126.powerd flIntensity 0 2>/dev/null
+  [ -e "$LIGHT" ] && echo -n 0 > "$LIGHT"
+}
+
+# ---- Wi-Fi ----
 wifi_state() { lipc-get-prop com.lab126.wifid cmState 2>/dev/null; }
 
-# Remember the network name whenever we're connected, so we can ask to rejoin it.
-SSID_FILE=/mnt/us/extensions/weather/ssid.txt
-save_ssid() {
-  n=$(lipc-get-prop com.lab126.wifid currentEssid 2>/dev/null)
-  [ -z "$n" ] && n=$(wpa_cli -i wlan0 status 2>/dev/null | sed -n 's/^ssid=//p')
-  [ -n "$n" ] && echo "$n" > "$SSID_FILE"
+wifi_info() {
+  echo "state=$(wifi_state) saved=$(lipc-get-prop com.lab126.wifid profileCount 2>/dev/null) $(wpa_cli -i wlan0 status 2>/dev/null | grep wpa_state)"
 }
 
-wait_connected() {   # $1 = seconds
-  i=0
-  while [ "$(wifi_state)" != "CONNECTED" ] && [ $i -lt $(( $1 / 2 )) ]; do sleep 2; i=$((i+1)); done
-  [ "$(wifi_state)" = "CONNECTED" ]
+# The Kindle deletes its saved network after a few failed joins. Put it back.
+# $1 = 1: password hashed by wpa_passphrase (older firmware wants this),
+# $1 = 2: password as typed.
+repair_wifi() {
+  [ -s "$WIFI_FILE" ] || { log "wifi: saved network is gone and weather-wifi.txt is missing"; return 1; }
+  ssid=$(sed -n 1p "$WIFI_FILE" | tr -d '\r')
+  pass=$(sed -n 2p "$WIFI_FILE" | tr -d '\r')
+  key=
+  [ "$1" = 1 ] && key=$(wpa_passphrase "$ssid" "$pass" 2>/dev/null | sed -n 's/^[[:space:]]*psk=//p')
+  [ -z "$key" ] && key=$pass
+  log "wifi: adding the network again (method $1)"
+  printf '{essid="%s", smethod="wpa2", secured="yes", psk="%s"}\n' "$ssid" "$key" |
+    lipc-hash-prop com.lab126.wifid createProfile >/dev/null 2>&1
+  lipc-set-prop com.lab126.wifid cmConnect "$ssid" 2>/dev/null ||
+    lipc-set-prop com.lab126.cmd ensureConnection "wifi:$ssid" 2>/dev/null
 }
 
-wifi_dump() {   # one-line snapshot of the Wi-Fi state for the log
-  w=$(wpa_cli -i wlan0 status 2>/dev/null | grep -e wpa_state -e ssid= | tr '\n' ' ')
-  ip=$(ifconfig wlan0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
-  echo "cm=$(wifi_state) $w ip=$ip"
-}
-
-wifi_up() {
-  lipc-set-prop com.lab126.cmd wirelessEnable 1 2>/dev/null
-  if wait_connected 30; then save_ssid; sleep 2; return 0; fi
-  log "wifi step 1 failed: $(wifi_dump)"
-
-  # Step 2: ask the Wi-Fi service to join the saved network by name
-  ssid=$(cat "$SSID_FILE" 2>/dev/null)
-  if [ -n "$ssid" ]; then
-    lipc-set-prop com.lab126.wifid cmConnect "$ssid" 2>/dev/null
-    if wait_connected 30; then log "wifi recovered (rejoin $ssid)"; sleep 2; return 0; fi
-  fi
-  # Step 3: tell the low-level Wi-Fi client to reconnect, then get an IP address
-  wpa_cli -i wlan0 reconnect >/dev/null 2>&1
-  sleep 10
-  udhcpc -i wlan0 -n -q -t 5 >/dev/null 2>&1
-  if wait_connected 20 || ifconfig wlan0 2>/dev/null | grep -q 'inet addr'; then log "wifi recovered (wpa_cli)"; sleep 2; return 0; fi
-  log "wifi step 3 failed: $(wifi_dump)"
-
-  # Step 4: briefly start the Kindle software, which normally manages Wi-Fi
-  log "starting Kindle software to reconnect Wi-Fi"
-  start framework >/dev/null 2>&1 || start lab126_gui >/dev/null 2>&1 || /etc/init.d/framework start >/dev/null 2>&1
-  lipc-set-prop com.lab126.cmd wirelessEnable 1 2>/dev/null
-  ok=1; wait_connected 120 && ok=0
-  stop framework >/dev/null 2>&1; stop lab126_gui >/dev/null 2>&1; /etc/init.d/framework stop >/dev/null 2>&1
-  lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
-  if [ $ok -eq 0 ]; then save_ssid; log "wifi recovered (Kindle software)"; sleep 2; return 0; fi
-  log "wifi all steps failed: $(wifi_dump)"
+# Get a new image. Returns 0 = done, 1 = network problem, 2 = server problem.
+# -k: this Kindle's certificate list is too old to check any current website.
+refresh() {
+  ready=0; repairs=0; deadline=$(( $(date +%s) + 60 ))
+  while [ "$(date +%s)" -lt $deadline ]; do
+    case "$(wifi_state)" in
+      CONNECTED)
+        err=$(curl -k -sS -f --connect-timeout 15 --max-time 45 -o "$IMG.tmp" "$URL" 2>&1); rc=$?
+        if [ $rc -eq 0 ] && [ -s "$IMG.tmp" ]; then mv -f "$IMG.tmp" "$IMG"; return 0; fi
+        log "download: curl $rc $err"
+        [ $rc -eq 22 ] && return 2
+        ready=0; sleep 3 ;;
+      READY)   # radio on, but no saved network to join
+        ready=$((ready+1))
+        if [ $ready -ge 5 ] && [ $repairs -lt 2 ]; then
+          repairs=$((repairs+1)); ready=0
+          repair_wifi $repairs && deadline=$(( $(date +%s) + 60 ))
+        fi ;;
+      *) ready=0 ;;   # still joining: leave it alone
+    esac
+    sleep 2
+  done
+  log "wifi: no connection ($(wifi_info))"
   return 1
 }
 
-# Show a line of text near the bottom of the screen.
-say() { eips 0 38 "                                                  " >/dev/null 2>&1; eips 1 38 "$*" >/dev/null 2>&1; }
-
-battery() {
-  b=$(gasgauge-info -c 2>/dev/null | tr -dc '0-9')
-  [ -z "$b" ] && b=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
-  echo "$b"
+# ---- system changes (undone by restore.sh) ----
+install_system() {
+  mntroot rw >/dev/null 2>&1
+  # Block Amazon updates, which would remove the jailbreak.
+  for f in /usr/bin/otaupd /usr/bin/otav3; do [ -e "$f" ] && mv "$f" "$f.bak"; done
+  cat > "$BOOT_JOB" <<JOB
+# Weather station: resumes after a restart it asked for itself (see boot.sh).
+start on framework_ready or started framework
+task
+exec /bin/sh $DIR/bin/boot.sh
+JOB
+  mntroot ro >/dev/null 2>&1
+  [ -s "$BOOT_JOB" ] || log "could not install the start-up job"
 }
 
-# Seconds until the next scheduled update.
-next_wait() {
-  h=$(date +%H); h=${h#0}; mi=$(date +%M); mi=${mi#0}; se=$(date +%S); se=${se#0}
-  now=$(( h*3600 + mi*60 + se ))
-  for m in $(schedule); do
-    t=$(( m*60 ))
-    if [ $t -gt $((now + 30)) ]; then echo $((t - now)); return; fi
-  done
-  echo $(( 86400 - now + 290*60 ))   # first slot tomorrow (4:50 am)
-}
-
-# Arm the hardware clock to wake the Kindle in $1 seconds. Prints the method used.
-arm_rtc() {
-  secs=$1
-  if [ -e /sys/devices/platform/mxc_rtc.0/wakeup_enable ]; then
-    echo -n "$secs" > /sys/devices/platform/mxc_rtc.0/wakeup_enable && echo mxc && return 0
-  fi
-  for r in /sys/class/rtc/rtc1 /sys/class/rtc/rtc0; do
-    if [ -e "$r/wakealarm" ]; then
-      echo 0 > "$r/wakealarm"
-      echo $(( $(cat "$r/since_epoch") + secs )) > "$r/wakealarm" && echo "${r##*/}" && return 0
-    fi
-  done
-  echo none; return 1
-}
-
-# Deep sleep for $1 seconds (returns when the timer or the power button wakes it).
-deep_sleep() {
-  m=$(arm_rtc "$1")
-  log "sleep ${1}s via $m, battery $(battery)%"
-  sync
-  echo mem > /sys/power/state 2>/dev/null || sleep "$1"
+remove_system() {
+  mntroot rw >/dev/null 2>&1
+  for f in /usr/bin/otaupd /usr/bin/otav3; do [ -e "$f.bak" ] && mv "$f.bak" "$f"; done
+  rm -f "$BOOT_JOB"
+  mntroot ro >/dev/null 2>&1
 }

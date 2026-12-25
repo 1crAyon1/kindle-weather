@@ -9,7 +9,7 @@ import math
 import os
 import sys
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
@@ -20,10 +20,9 @@ LON = float(os.environ.get("LON", "-80.8431"))
 PLACE = os.environ.get("PLACE", "Charlotte, NC")
 TZ = ZoneInfo(os.environ.get("TZ_NAME", "America/New_York"))
 W, H = 758, 1024  # Paperwhite 1 screen, portrait
-OUT = os.path.join(os.path.dirname(__file__), "site", "weather.png")
 UA = {"User-Agent": "kindle-weather (github.com)", "Accept": "application/geo+json"}
-
 HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "site", "weather.png")
 
 
 def font(size, bold=False, condensed=False):
@@ -58,7 +57,7 @@ def fetch():
         }
     except Exception as e:  # observations are sometimes missing; fall back to hourly
         print("observation fetch failed:", e, file=sys.stderr)
-    if not current or current["temp"] is None:
+    if not current or current["temp"] is None or not current["text"]:
         h0 = hourly[0]
         current = {"temp": h0["temperature"], "text": h0["shortForecast"],
                    "humidity": (h0.get("relativeHumidity") or {}).get("value"), "wind_mph": None}
@@ -66,19 +65,22 @@ def fetch():
 
 
 def sample():
-    now = datetime.now(TZ).replace(minute=0, second=0, microsecond=0)
-    hourly = []
-    for i in range(12):
-        t = now.replace(hour=(now.hour + i) % 24)
-        hourly.append({"startTime": t.isoformat(), "temperature": 48 + int(6 * math.sin(i / 3)),
-                       "shortForecast": ["Sunny", "Partly Cloudy", "Chance Rain Showers"][i % 3],
-                       "probabilityOfPrecipitation": {"value": [0, 10, 40][i % 3]}, "isDaytime": True})
-    names = ["Today", "Tonight", "Thursday", "Thursday Night", "Friday", "Friday Night",
-             "Saturday", "Saturday Night", "Sunday", "Sunday Night"]
-    fc = ["Sunny", "Mostly Clear", "Rain Showers Likely", "Chance Rain", "Partly Sunny",
-          "Clear", "Snow Showers", "Cloudy", "Thunderstorms", "Fog"]
-    daily = [{"name": n, "temperature": 55 - i, "isDaytime": i % 2 == 0, "shortForecast": f,
-              "probabilityOfPrecipitation": {"value": (i * 10) % 70}} for i, (n, f) in enumerate(zip(names, fc))]
+    """Made-up data in the service's format, starting last hour and with an overnight period first."""
+    start = datetime.now(TZ).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    texts = ["Sunny", "Mostly Sunny then Slight Chance Light Rain", "Chance Rain Showers", "Clear",
+             "Snow Showers", "Cloudy", "Thunderstorms", "Fog"]
+
+    def period(t, i, day, name=""):
+        return {"startTime": t.isoformat(), "name": name, "isDaytime": day, "temperature": 48 + i % 7,
+                "shortForecast": texts[i % 8], "probabilityOfPrecipitation": {"value": i * 10 % 70}}
+
+    hours = [start + timedelta(hours=i) for i in range(14)]
+    hourly = [period(t, i, 7 <= t.hour < 18) for i, t in enumerate(hours)]
+    daily = [period(start, 0, False, "Overnight")]
+    for n in range(5):
+        t = start.replace(hour=6) + timedelta(days=n)
+        daily.append(period(t, 2 * n + 1, True, t.strftime("%A")))
+        daily.append(period(t.replace(hour=18), 2 * n + 2, False, t.strftime("%A Night")))
     return {"temp": 51.4, "text": "Partly Cloudy", "humidity": 62, "wind_mph": 7.5}, hourly, daily
 
 
@@ -153,25 +155,34 @@ def draw_icon(img, kind_, cx, cy, s):
 
 
 # ---------------------------------------------------------------- layout
+def when(period):
+    return datetime.fromisoformat(period["startTime"]).astimezone(TZ)
+
+
 def fit(d, text, f, maxw):
-    """Shorten text at word boundaries so it fits maxw pixels."""
+    """Shorten text to maxw pixels at a word boundary, without a dangling "then Slight"."""
     words = text.split()
-    while words and d.textlength(" ".join(words), font=f) > maxw:
-        words.pop()
+    if d.textlength(text, font=f) > maxw:
+        while words and d.textlength(" ".join(words), font=f) > maxw:
+            words.pop()
+        while words and words[-1] in ("then", "and", "Slight", "Chance"):
+            words.pop()
     return " ".join(words) or text[:10]
 
 
-def center(d, xy_box, text, f, fill=0):
-    x0, y0, x1, y1 = xy_box
+def center(d, x0, x1, y0, text, f, fill=0):
+    """Draw text centred between x0 and x1."""
     tw = d.textlength(text, font=f)
     d.text(((x0 + x1 - tw) / 2, y0), text, font=f, fill=fill)
 
 
-def render(current, hourly, daily, path=OUT):
+def render(current, hourly, daily):
     img = Image.new("L", (W, H), 255)
     d = ImageDraw.Draw(img)
     now = datetime.now(TZ)
     M = 36  # margin
+    # The service can lag: drop hours and days that are already over.
+    hourly = [h for h in hourly if when(h) + timedelta(hours=1) > now] or hourly
 
     # Header: date + place
     d.text((M, 30), now.strftime("%A, %B %-d"), font=font(40, bold=True), fill=0)
@@ -181,59 +192,57 @@ def render(current, hourly, daily, path=OUT):
     d.line([M, 130, W - M, 130], fill=0, width=3)
 
     # Current conditions
-    is_day = 6 <= now.hour < 18
+    is_day = hourly[0].get("isDaytime", True)
     draw_icon(img, kind(current["text"], is_day), 165, 255, 230)
     temp = f"{round(current['temp'])}°"
     d.text((330, 150), temp, font=font(150, bold=True), fill=0)
     d.text((335, 320), fit(d, current["text"], font(30), W - 335 - 36), font=font(30), fill=0)
-    today = next((p for p in daily if p["isDaytime"]), daily[0])
-    tonight = next((p for p in daily if not p["isDaytime"]), daily[-1])
-    bits = [f"High {today['temperature']}°  Low {tonight['temperature']}°"]
+    high = next((p for p in daily if p["isDaytime"] and when(p).date() == now.date()), None)
+    low = next(p for p in daily if not p["isDaytime"])
+    hi_lo = f"High {high['temperature']}°  Low {low['temperature']}°" if high else f"Low tonight {low['temperature']}°"
     extra = []
     if current.get("humidity") is not None: extra.append(f"Humidity {round(current['humidity'])}%")
     if current.get("wind_mph") is not None: extra.append(f"Wind {round(current['wind_mph'])} mph")
-    d.text((335, 362), bits[0], font=font(26), fill=0)
+    d.text((335, 362), hi_lo, font=font(26), fill=0)
     if extra: d.text((335, 398), "   ".join(extra), font=font(24), fill=60)
     d.line([M, 450, W - M, 450], fill=0, width=2)
 
     # Hourly strip: next 6 entries, every 2 hours
     d.text((M, 462), "NEXT 12 HOURS", font=font(20, bold=True), fill=60)
-    hrs = hourly[0:12:2][:6]
+    hrs = hourly[0:12:2]
     colw = (W - 2 * M) / len(hrs)
     for i, h in enumerate(hrs):
         x0 = M + i * colw
-        t = datetime.fromisoformat(h["startTime"]).astimezone(TZ)
-        center(d, (x0, 495, x0 + colw, 0), t.strftime("%-I%p").lower(), font(22))
+        center(d, x0, x0 + colw, 495, when(h).strftime("%-I%p").lower(), font(22))
         draw_icon(img, kind(h["shortForecast"], h.get("isDaytime", True)), x0 + colw / 2, 565, 72)
-        center(d, (x0, 610, x0 + colw, 0), f"{h['temperature']}°", font(30, bold=True))
+        center(d, x0, x0 + colw, 610, f"{h['temperature']}°", font(30, bold=True))
         pop = (h.get("probabilityOfPrecipitation") or {}).get("value") or 0
-        if pop >= 20: center(d, (x0, 648, x0 + colw, 0), f"{pop}%", font(20), fill=60)
+        if pop >= 20: center(d, x0, x0 + colw, 648, f"{pop}%", font(20), fill=60)
     d.line([M, 685, W - M, 685], fill=0, width=2)
 
-    # 3-day outlook (skip today's periods)
+    # Next 3 days
     days = []
     for i, p in enumerate(daily):
-        if p["isDaytime"] and i > 0:
-            low = daily[i + 1]["temperature"] if i + 1 < len(daily) else None
-            days.append((p, low))
-        if len(days) == 3: break
+        if p["isDaytime"] and when(p).date() > now.date():
+            days.append((p, daily[i + 1]["temperature"] if i + 1 < len(daily) else None))
+    days = days[:3]
     colw = (W - 2 * M) / max(1, len(days))
     for i, (p, low) in enumerate(days):
         x0 = M + i * colw
-        center(d, (x0, 700, x0 + colw, 0), p["name"][:9], font(26, bold=True))
+        center(d, x0, x0 + colw, 700, p["name"][:9], font(26, bold=True))
         draw_icon(img, kind(p["shortForecast"]), x0 + colw / 2, 800, 120)
         hl = f"{p['temperature']}° / {low}°" if low is not None else f"{p['temperature']}°"
-        center(d, (x0, 868, x0 + colw, 0), hl, font(30, bold=True))
-        center(d, (x0, 910, x0 + colw, 0), fit(d, p["shortForecast"], font(20, condensed=True), colw - 12), font(20, condensed=True), fill=60)
+        center(d, x0, x0 + colw, 868, hl, font(30, bold=True))
+        center(d, x0, x0 + colw, 910, fit(d, p["shortForecast"], font(20, condensed=True), colw - 12), font(20, condensed=True), fill=60)
         pop = (p.get("probabilityOfPrecipitation") or {}).get("value") or 0
-        if pop: center(d, (x0, 938, x0 + colw, 0), f"Rain {pop}%", font(20), fill=60)
+        if pop: center(d, x0, x0 + colw, 938, f"Rain {pop}%", font(20), fill=60)
         if i: d.line([x0, 705, x0, 965], fill=160, width=1)
 
     d.text((M, H - 40), "Data: National Weather Service", font=font(16), fill=120)
 
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    img.save(path, optimize=True)
-    print("wrote", path)
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    img.save(OUT, optimize=True)
+    print("wrote", OUT)
 
 
 if __name__ == "__main__":

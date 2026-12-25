@@ -1,2 +1,5 @@
 site/
 __pycache__/
+weather-wifi.txt
+kindle/**/*.log
+kindle/**/*.png

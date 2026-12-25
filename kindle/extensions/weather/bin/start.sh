@@ -1,10 +1,12 @@
 #!/bin/sh
+# Start the station. Normally restarts the Kindle first, for a clean Wi-Fi state;
+# "start.sh now" skips the restart.
 . /mnt/us/extensions/weather/bin/common.sh
-[ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2>/dev/null
-log "start pressed"
-# Fully detach from KUAL so the loop keeps running after KUAL closes.
-if which setsid >/dev/null 2>&1; then
-  setsid /bin/sh "$DIR/bin/loop.sh" </dev/null >/dev/null 2>&1 &
-else
-  ( nohup /bin/sh "$DIR/bin/loop.sh" </dev/null >/dev/null 2>&1 & )
-fi
+stop_station
+install_system
+rm -f "$LAST_REBOOT"
+if [ "$1" = now ]; then launch_station; exit 0; fi
+say "Restarting. Weather in about 3 min."
+touch "$RESUME"
+sleep 2
+restart_kindle
